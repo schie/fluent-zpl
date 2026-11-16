@@ -78,8 +78,8 @@ importers:
         specifier: ^4.1.17
         version: 4.3.3
       zpl-renderer-js:
-        specifier: ^2.0.2
-        version: 2.2.1
+        specifier: ^5.0.0
+        version: 5.0.0
     devDependencies:
       '@eslint/js':
         specifier: ^9.36.0
@@ -3989,8 +3989,8 @@ packages:
   zod@3.25.76:
     resolution: {integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==}
 
-  zpl-renderer-js@2.2.1:
-    resolution: {integrity: sha512-EhqFIbFD8VVw0QlPnIfXp4H7JbzfJStqeX23LK8N2J0IVl6UGCyHf4lPmzDmpA9cWshpOU6qSdqzQnrontIpSA==}
+  zpl-renderer-js@5.0.0:
+    resolution: {integrity: sha512-6Nq2vOi/BUF6nDp8Eupr1L1uc+xlyPGhkWbieIuyhpceLzcm2IINE0Z1I+pIRU9Pw2TxyM5XEL38rx7T7bZWuw==}
 
 snapshots:
 
@@ -8224,4 +8224,4 @@ snapshots:
 
   zod@3.25.76: {}
 
-  zpl-renderer-js@2.2.1: {}
+  zpl-renderer-js@5.0.0: {}
