@@ -157,4 +157,34 @@ describe('Label Tagged Template', () => {
 
     expect(output).toEqual(expectedZPL);
   });
+
+  describe('field data escaping', () => {
+    test('escapes ^ and ~ in interpolated field data so it cannot inject commands', () => {
+      const evil = 'Bob^FS^FO0,0^GB999,999,999^FS~JA';
+      const output = labelTemplate`^XA^FO10,10^FDTo_${evil}^FS^XZ`.toZPL();
+      expect(output).toBe('^XA^FO10,10^FH^FDTo_5FBob_5EFS_5EFO0,0_5EGB999,999,999_5EFS_7EJA^FS^XZ');
+    });
+
+    test('does not reject prefix-changing commands', () => {
+      expect(labelTemplate`^CT!^XA^FD${'x'}^FS^XZ`.toZPL()).toBe('^CT!^XA^FDx^FS^XZ');
+    });
+
+    test('keeps literal private-use text next to interpolations', () => {
+      // Tagged templates read `raw` strings, so build one holding the actual private-use chars.
+      const parts = ['^XA^FD\uE0000\uE001 ', '^FS^XZ'];
+      const strings = Object.assign([...parts], { raw: parts }) as unknown as TemplateStringsArray;
+      expect(labelTemplate(strings, 'x').toZPL()).toBe('^XA^FD\uE0000\uE001 x^FS^XZ');
+    });
+
+    test('still allows an interpolated ^FH indicator', () => {
+      const output = labelTemplate`^XA^FH${'\\'}^FD${'\\7E'}^FS^XZ`.toZPL();
+      expect(output).toBe('^XA^FH\\^FD\\7E^FS^XZ');
+    });
+
+    test('leaves plain values, command params and ^FH fields untouched', () => {
+      const output =
+        labelTemplate`^XA^FO${10},${20}^FDA_${'b_c'}^FS^FH^FD${'_7E^'}^FS${'^PQ2'}^XZ`.toZPL();
+      expect(output).toBe('^XA^FO10,20^FDA_b_c^FS^FH^FD_7E^^FS^PQ2^XZ');
+    });
+  });
 });

@@ -182,10 +182,13 @@ const assertDefaultPrefixes = (tokens: Token[]): void => {
 /**
  * Compile a ZPL string whose placeholders were replaced by {@link sentinel} markers built from
  * the sentinel character `c` (see {@link pickSentinel}).
+ *
+ * @param loose - Back-compat mode for the `label` tag: slots outside fields, and inside fields that
+ *   already declare `^FH`, are treated as raw.
  */
-export function compilePieces(src: string, slots: Slot[], c: string): Piece[] {
+export function compilePieces(src: string, slots: Slot[], c: string, loose = false): Piece[] {
   const tokens = tokenizeZPL(src);
-  if (slots.some((s) => !s.raw)) assertDefaultPrefixes(tokens);
+  if (!loose && slots.some((s) => !s.raw)) assertDefaultPrefixes(tokens);
   return tokens.map((t, idx): Piece => {
     const isField = t.k === 'FD' || (t.k === 'Cmd' && t.mark === '^' && t.name === 'FV');
     if (isField) {
@@ -195,7 +198,7 @@ export function compilePieces(src: string, slots: Slot[], c: string): Piece[] {
       return {
         k: 'field',
         head: t.k === 'FD' ? '^FD' : '^FV',
-        parts,
+        parts: loose && fh !== null ? parts.map(asRaw) : parts,
         fh,
       };
     }
@@ -209,9 +212,9 @@ export function compilePieces(src: string, slots: Slot[], c: string): Piece[] {
       head = '';
       body = emit([t]);
     }
-    const parts = splitParts(body, slots, c);
+    const parts = splitParts(body, slots, c).map((p) => (loose ? asRaw(p) : p));
     // The ^FH indicator is needed at compile time to escape field values, so it must be literal.
-    if (t.k === 'Cmd' && head === '^FH' && parts.some((p) => typeof p !== 'string')) {
+    if (!loose && t.k === 'Cmd' && head === '^FH' && parts.some((p) => typeof p !== 'string')) {
       throw new Error('Placeholders are not supported in ^FH parameters.');
     }
     if (t.k !== 'Cmd') {
@@ -225,6 +228,8 @@ export function compilePieces(src: string, slots: Slot[], c: string): Piece[] {
     return { k: 'cmd', head, parts };
   });
 }
+
+const asRaw = (p: Part): Part => (typeof p === 'string' ? p : { key: p.key, raw: true });
 
 /** Hex-escape `^`, `~`, and the indicator character for use inside an `^FH` field. */
 const hexEscape = (s: string, indicator: string): string => {

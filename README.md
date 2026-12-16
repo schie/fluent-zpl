@@ -543,6 +543,8 @@ const parsedLabel = label.withOptions({ dpi: 300, units: Units.Millimeter })`
 `;
 ```
 
+Interpolated values that land inside `^FD`/`^FV` field data and contain `^` or `~` are hex-escaped (with `^FH` added) so they print literally instead of running as commands. Values elsewhere, and in fields that already declare `^FH`, are inserted verbatim.
+
 ### Variable Templates
 
 Use `ZPLTemplate` for ZPL stored as data (files, database rows, designer exports) that is filled in later. Placeholders use a handlebars-inspired, variables-only syntax:
