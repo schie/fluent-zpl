@@ -4,10 +4,15 @@
 import type { RFIDOpts, RFIDReadOpts, Token } from '../_types.js';
 import { RFIDBank } from '../_types.js';
 import { tokenizeZPL } from './parse.js';
+import { hasVariables } from './variable.js';
 
 export function buildRFIDWriteTokens(o: RFIDOpts): Token[] {
   const bank = o.bank ?? RFIDBank.EPC;
   const offset = o.offset ?? 0;
+  const needsLength = bank === RFIDBank.USER || bank === RFIDBank.TID;
+  if (needsLength && o.length == null && hasVariables(o.epc)) {
+    throw new Error('RFID USER/TID writes with variable data need an explicit `length`.');
+  }
   const length = o.length ?? Math.max(1, Math.ceil(o.epc.length / 2));
 
   let writeCmd = '';

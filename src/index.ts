@@ -15,6 +15,22 @@ export { dot, inch, mm, toDots } from './_unit-helpers.js';
 // Tagged template for parsing labels
 export { label } from './label-template.js';
 
+// Variable templates for stored ZPL
+export { ZPLTemplate } from './core/template.js';
+export type {
+  DataForFields,
+  LabelTemplateJSON,
+  TemplateCheck,
+  TemplateData,
+  TemplateDataFor,
+  TemplateOptions,
+  TemplateFields,
+  TemplateValue,
+} from './core/template.js';
+export { generateDataType } from './core/template-codegen.js';
+export { variable } from './core/variable.js';
+export type { VariableSample } from './core/variable.js';
+
 // Enums for values (not just types)
 export {
   Barcode,

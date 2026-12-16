@@ -44,6 +44,17 @@ import {
 import { emit } from './emit.js';
 import { findLastXZ, tokenizeZPL } from './parse.js';
 import { buildRFIDReadTokens, buildRFIDWriteTokens } from './rfid.js';
+import type { LabelTemplateJSON, Slot, TemplateData } from './template.js';
+import {
+  compilePieces,
+  renderPieces,
+  getValue,
+  pickSentinel,
+  sentinel,
+  stringifyValue,
+  ZPLTemplate,
+} from './template.js';
+import { hasVariables, isMarkerBody, parseMarker, VARIABLE_MARKER } from './variable.js';
 
 /**
  * ZPL Label class
@@ -230,6 +241,12 @@ export class Label {
     const printWidthDots = this.getPrintWidthDots();
     if (printWidthDots == null) {
       throw new Error('barcodeCentered requires a label print width (^PW).');
+    }
+
+    if (o.width == null && !FIXED_WIDTH_BARCODES.has(o.type) && hasVariables(String(o.data))) {
+      throw new Error(
+        'barcodeCentered cannot estimate the width of variable data; pass `width` explicitly.',
+      );
     }
 
     const moduleWidth = clamp1(o.module ?? 2);
@@ -440,7 +457,9 @@ export class Label {
     if (this.widthDots === undefined) {
       this.widthDots = readDimensionDots(this.tokens, 'PW') ?? null;
     }
-    return this.widthDots === null ? undefined : fromDots(this.widthDots, this.cfg.dpi, this.cfg.units);
+    return this.widthDots === null
+      ? undefined
+      : fromDots(this.widthDots, this.cfg.dpi, this.cfg.units);
   }
 
   /** Effective label height from ^LL in the current unit context, if available. */
@@ -448,16 +467,115 @@ export class Label {
     if (this.heightDots === undefined) {
       this.heightDots = readDimensionDots(this.tokens, 'LL') ?? null;
     }
-    return this.heightDots === null ? undefined : fromDots(this.heightDots, this.cfg.dpi, this.cfg.units);
+    return this.heightDots === null
+      ? undefined
+      : fromDots(this.heightDots, this.cfg.dpi, this.cfg.units);
   }
 
-  /** Emit the final ZPL string. Untouched tokens re-emit byte-identical. */
-  toZPL(): string {
-    return emit(this.tokens);
+  /**
+   * Emit the final ZPL string. Untouched tokens re-emit byte-identical.
+   *
+   * @remarks
+   * When the label contains {@link variable} markers, each is replaced by its value from `data`,
+   * falling back to the variable's sample. Values are escaped the same way as
+   * {@link ZPLTemplate.render}. A variable with neither a value nor a sample throws.
+   *
+   * @param data - Values for the label's variables; ignored when the label has none.
+   */
+  toZPL(data?: TemplateData): string {
+    const zpl = emit(this.tokens);
+    if (!hasVariables(zpl)) return zpl;
+
+    const slots: Slot[] = [];
+    const samples = new Map<string, string | undefined>();
+    const c = pickSentinel(zpl);
+    const src = this._mapVariables(samples, (name) => {
+      slots.push({ key: name, raw: false });
+      return sentinel(c, slots.length - 1);
+    });
+    return renderPieces(compilePieces(src, slots, c), ({ key }) => {
+      const value = getValue(data, key);
+      if (value !== undefined && value !== null) return stringifyValue(key, value);
+      const sample = samples.get(key);
+      if (sample === undefined) throw new Error(`Missing value for {{${key}}}`);
+      return sample;
+    });
+  }
+
+  /**
+   * Export the label as a saveable template document: the ZPL with each {@link variable} written
+   * as `{{name}}`, the variables with their samples, and the label's dpi/units/size.
+   *
+   * @remarks
+   * Called automatically by `JSON.stringify(label)`. Load it back with
+   * {@link ZPLTemplate.fromJSON}. Variables are listed in order of first appearance; `sample` is
+   * omitted when none was given. `width`/`height` are in the label's units and omitted when the
+   * label has no `^PW`/`^LL`. Literal `{{name}}` text already in the label is a placeholder too
+   * and is listed in `variables`; the document is compiled to check it, so a malformed or
+   * misplaced literal placeholder throws here rather than when the document is loaded.
+   */
+  toJSON(): LabelTemplateJSON {
+    const samples = new Map<string, string | undefined>();
+    const zpl = this._mapVariables(samples, (name) => `{{${name}}}`);
+    const { fields } = ZPLTemplate.compile(zpl);
+    const { width, height } = this;
+    return {
+      version: 1,
+      dpi: this.cfg.dpi,
+      units: this.cfg.units,
+      ...(width !== undefined && { width }),
+      ...(height !== undefined && { height }),
+      variables: fields.map((name) => {
+        const sample = samples.get(name);
+        return sample === undefined ? { name } : { name, sample };
+      }),
+      zpl,
+    };
+  }
+
+  /** Compile this label into a {@link ZPLTemplate}; shorthand for `ZPLTemplate.fromJSON(label.toJSON())`. */
+  toTemplate(): ZPLTemplate {
+    return ZPLTemplate.fromJSON(this.toJSON());
   }
 
   // ---------------------------------------------------------------------------
   // Internals
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Emit tokens, replacing each variable marker via `replace`. Variables must sit in ^FD/^FV data,
+   * and a name used more than once must not have conflicting samples (collected into `samples`).
+   */
+  private _mapVariables(
+    samples: Map<string, string | undefined>,
+    replace: (name: string) => string,
+  ): string {
+    return this.tokens
+      .map((t) => {
+        const text = emit([t]);
+        if (!hasVariables(text)) return text;
+        const isField = t.k === 'FD' || (t.k === 'Cmd' && t.mark === '^' && t.name === 'FV');
+        return text.replace(VARIABLE_MARKER, (match, body: string) => {
+          if (!isMarkerBody(body)) return match;
+          const { name, sample } = parseMarker(body);
+          if (!isField) {
+            throw new Error(`Variable {{${name}}} can only be used in field data (^FD/^FV).`);
+          }
+          const prev = samples.get(name);
+          if (prev !== undefined && sample !== undefined && prev !== sample) {
+            throw new Error(
+              `Variable {{${name}}} has conflicting samples: "${prev}" and "${sample}".`,
+            );
+          }
+          samples.set(name, prev ?? sample);
+          return replace(name);
+        });
+      })
+      .join('');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internals (token editing)
   // ---------------------------------------------------------------------------
 
   /** Insert a token chunk immediately before the last ^XZ in the stream */
@@ -483,11 +601,7 @@ export class Label {
       insertIndex = xaIndex + 1;
       while (insertIndex < next.length) {
         const token = next[insertIndex];
-        if (
-          token.k === 'Cmd' &&
-          token.mark === '^' &&
-          afterNames.includes(token.name)
-        ) {
+        if (token.k === 'Cmd' && token.mark === '^' && afterNames.includes(token.name)) {
           insertIndex += 1;
           continue;
         }
@@ -660,6 +774,8 @@ export class Label {
 }
 
 /* local helpers */
+/** Barcode types whose centered width does not depend on the data. */
+const FIXED_WIDTH_BARCODES = new Set<string>([Barcode.EAN13, Barcode.UPCA, Barcode.PDF417]);
 const readDimensionDots = (tokens: Token[], name: 'PW' | 'LL'): number | undefined => {
   for (let i = tokens.length - 1; i >= 0; i--) {
     const tok = tokens[i];

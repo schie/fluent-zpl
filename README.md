@@ -27,6 +27,7 @@ A modern, type-safe TypeScript library for generating **ZPL (Zebra Programming L
 - 📡 **RFID/EPC Support** - Encode and read RFID tags with EPC data
 - 🏗️ **Program Builder** - Compose printer setup, diagnostics, labels, and RFID commands into one payload
 - ✂️ **Tear-Off Calibration** - Adjust `~TA` with unit conversion and clamping
+- 🧩 **Variable Templates** - `{{variable}}` placeholders with ZPL-safe escaping
 - 📦 **Zero Dependencies** - Lightweight and fast
 
 ## 🚀 Quick Start
@@ -542,6 +543,110 @@ const parsedLabel = label.withOptions({ dpi: 300, units: Units.Millimeter })`
 `;
 ```
 
+### Variable Templates
+
+Use `ZPLTemplate` for ZPL stored as data (files, database rows, designer exports) that is filled in later. Placeholders use a handlebars-inspired, variables-only syntax:
+
+```typescript
+import { ZPLTemplate } from '@schie/fluent-zpl';
+
+const tpl = ZPLTemplate.compile(`^XA
+^FO{{x}},50^A0N,30,30^FD{{customerName}}^FS
+^FO50,100^BCN,80,Y,N,N^FD{{orderId}}^FS
+^PQ{{copies}}
+^XZ`);
+
+tpl.fields; // ['x', 'customerName', 'orderId', 'copies']
+
+const data = { x: 40, customerName: 'ACME ^ Co', orderId: 'A-1001', copies: 2 };
+const zpl = tpl.render(data);
+// ...^FO40,50^A0N,30,30^FH^FDACME _5E Co^FS...^PQ2...
+
+const fluent = tpl.toLabel(data); // Label instance for further chaining
+```
+
+| Syntax       | Where              | Behavior                                                                   |
+| ------------ | ------------------ | -------------------------------------------------------------------------- |
+| `{{name}}`   | `^FD` / `^FV` data | `^`, `~` and the hex indicator are hex-escaped; `^FH` is added when needed |
+| `{{name}}`   | Command parameters | Must be numeric (e.g. `^FO{{x}},{{y}}`); inserted as-is, in dots           |
+| `{{name}}`   | Anywhere else      | Compile error                                                              |
+| `{{{name}}}` | Anywhere           | Inserted raw, with no escaping or validation                               |
+
+- Names are flat (letters, digits, `_`, `$`) and read from a flat data object: `{{customerName}}` → `data.customerName`. Dotted names like `{{customer.name}}` are rejected.
+- Missing values throw by default; pass `{ strict: false }` to render them as empty.
+- Templates with escaped placeholders cannot use `^CC`/`^CT` (or `~CC`/`~CT`): escaping assumes the default `^` and `~` prefixes. Placeholders are also not allowed in `^FH` parameters.
+- `compile` parses once, so you can render many labels from one compiled template.
+- `dpi` and `units` options only affect the `Label` returned by `toLabel`.
+- Template text is never modified, except that a literal `_` in a field becomes `_5F` when `^FH` has to be added to that field.
+
+### Typed and Validated Data
+
+Templates written as string literals infer their data type from the placeholders:
+
+```typescript
+const tpl = ZPLTemplate.compile('^XA^FO{{x}},10^FD{{orderId}}^FS^XZ');
+tpl.render({ x: 5, orderId: 'A-1' }); // ✓
+tpl.render({ x: 5 }); // ✗ type error: orderId is missing
+```
+
+With `{ strict: false }` every field is optional. Templates loaded at runtime (`fromJSON`, or any non-literal `string`) are untyped unless you pass a type: `ZPLTemplate.fromJSON<ShippingLabelData>(doc)`.
+
+To validate untrusted input before printing, `check` reports problems without throwing. `ok` is true exactly when `render` would succeed:
+
+```typescript
+tpl.check({ x: 'ten' });
+// { ok: false, missing: ['orderId'], invalid: [{ name: 'x', reason: 'must be numeric in ^FO parameters; got "ten"' }] }
+```
+
+For templates saved by an editor, generate the data type in a build script:
+
+```typescript
+import { generateDataType } from '@schie/fluent-zpl';
+
+writeFileSync('shipping-label.ts', generateDataType(savedDoc, 'ShippingLabelData'));
+// import type { TemplateValue } from '@schie/fluent-zpl';
+//
+// export interface ShippingLabelData {
+//   customerName: TemplateValue;
+//   orderId: TemplateValue;
+// }
+```
+
+### Variables in the Fluent API
+
+Mark field data with `variable(name, sample?)` to build a template with the fluent API. The same label can print with sample values or be saved as a `{{ }}` template:
+
+```typescript
+import { Label, Barcode, ZPLTemplate, variable } from '@schie/fluent-zpl';
+
+const lbl = Label.create({ w: 400, h: 300 })
+  .text({ at: { x: 20, y: 20 }, text: variable('customerName', 'Jane Doe') })
+  .barcode({ at: { x: 20, y: 80 }, type: Barcode.Code128, data: variable('orderId', 'A-1001') });
+
+lbl.toZPL(); // prints the samples: ^FDJane Doe^FS ... ^FDA-1001^FS
+lbl.toZPL({ customerName: 'Bob' }); // data wins, samples fill the rest
+lbl.toTemplate(); // compiled ZPLTemplate (fields, render, toLabel)
+
+// Save everything needed to reload and render later
+const doc = lbl.toJSON(); // also used by JSON.stringify(lbl)
+// {
+//   version: 1, dpi: 203, units: 'dot', width: 400, height: 300,
+//   variables: [{ name: 'customerName', sample: 'Jane Doe' }, { name: 'orderId', sample: 'A-1001' }],
+//   zpl: '^XA...^FD{{customerName}}^FS...^FD{{orderId}}^FS^XZ'
+// }
+
+const tpl = ZPLTemplate.fromJSON(savedJsonString); // object or string
+tpl.render({ customerName: 'Bob', orderId: 'A-2002' });
+```
+
+- Samples are for previews and test prints only. They are saved in the JSON's `variables` list (for an editor to show), but rendering never falls back to them, so a missing value still throws. To fall back to a default, use `value ?? fallback` before rendering.
+- A variable with no sample and no data makes `toZPL()` throw instead of printing a placeholder.
+- Values are escaped exactly like `ZPLTemplate.render`, so `lbl.toZPL(data)` equals `lbl.toTemplate().render(data)`.
+- Variables work anywhere the fluent API writes field data (`text`, barcode `data`, `qr`, `addressBlock` lines, GS1 AI values) and can be mixed with literal text. In comments or command parameters they throw when the label is output.
+- Positions and sizes cannot be variables.
+- `barcodeCentered` needs an explicit `width` for variable data (except EAN-13, UPC-A and PDF417), and RFID USER/TID writes need an explicit `length`.
+- Using the same name twice is fine, but conflicting samples throw.
+
 ### Unit Conversion
 
 ```typescript
@@ -773,7 +878,9 @@ const zpl = label.toZPL();
   - `.setCharacterSet(opts)` - Set the active character set (^CI)
   - `.setDefaultFont(opts)` - Set global default font (^CF)
   - `.setBarcodeDefaults(opts)` - Set global barcode settings (^BY)
-  - `.toZPL()` - Generate ZPL string
+  - `.toZPL(data?)` - Generate ZPL string (fills variables from data or samples)
+  - `.toJSON()` - Export a template document (`{{name}}` ZPL, variables, samples, dpi/units/size)
+  - `.toTemplate()` - Compile the label's variables into a `ZPLTemplate`
 
 - **`ZPLProgram`** - Compose printer setup + formats
   - `ZPLProgram.create(opts)` - Start a new program (sets DPI/units context)
@@ -787,6 +894,17 @@ const zpl = label.toZPL();
 - **`label` (tagged template)** - Parse ZPL strings with interpolation
   - `label\`...\`` - Parse ZPL template literal
   - `label.withOptions(opts)\`...\`` - Parse with explicit DPI/units
+
+- **`ZPLTemplate`** - Compile-once ZPL templates with `{{variables}}`
+  - `ZPLTemplate.compile(source, opts?)` - Compile a template (`dpi`, `units`, `strict`)
+  - `ZPLTemplate.fromJSON(json, opts?)` - Compile a document from `Label.toJSON()`
+  - `.fields` - Placeholder names in order of appearance
+  - `.check(data)` - Validate data without rendering (`{ ok, missing, invalid }`)
+  - `.render(data)` - Render to a ZPL string
+  - `.toLabel(data)` - Render and parse into a `Label`
+
+- **`variable(name, sample?)`** - Mark fluent field data as a template variable
+- **`generateDataType(source, name)`** - Generate a TypeScript interface for a template's data
 
 ### Utilities
 
