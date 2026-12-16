@@ -1,5 +1,26 @@
 # Changelog
 
+## [2.0.0](https://github.com/schie/fluent-zpl/compare/v1.0.0...v2.0.0) (2026-12-16)
+
+
+### ⚠ BREAKING CHANGES
+
+* the package now declares engines.node >=22.0.0. Consumers on Node 20 with engine-strict enabled will fail to install.
+
+### Features
+
+* **template:** add ZPLTemplate and fluent variable() templating ([e389839](https://github.com/schie/fluent-zpl/commit/e3898391f8b6f86c6e04bccc84aef165ac8ad5ba))
+
+
+### Bug Fixes
+
+* **label-template:** escape ^ and ~ in interpolated field data ([1a2a778](https://github.com/schie/fluent-zpl/commit/1a2a7787b74e88df28da6244f85fc387cb3eafd7))
+
+
+### Build System
+
+* require Node.js 22 or later ([1c71160](https://github.com/schie/fluent-zpl/commit/1c71160d9ef83818c04e96332b2a5d74791889bf))
+
 ## [1.0.0](https://github.com/schie/fluent-zpl/compare/v0.13.0...v1.0.0) (2026-03-19)
 
 
