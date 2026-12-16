@@ -920,7 +920,7 @@ const zpl = label.toZPL();
 - **ES Modules**: Full ESM support with tree shaking
 - **CommonJS**: CJS builds included for compatibility
 - **TypeScript**: Complete type definitions included
-- **Node.js**: Requires Node.js 20+
+- **Node.js**: Requires Node.js 22+
 - **Size**: ~15KB minified
 
 ## 🌐 Docs & Examples

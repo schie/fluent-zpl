@@ -7,7 +7,7 @@ A React + Vite playground that showcases how to use `@schie/fluent-zpl` to build
 
 ## Prerequisites
 
-- Node.js 20+
+- Node.js 22+
 - Root repo dependencies installed (`npm install` at the project root)
 
 ## Getting Started
