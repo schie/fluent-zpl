@@ -7,3 +7,4 @@ export * from './2.672x1.00';
 export * from './2.874x0.669';
 export * from './3.00x0.55';
 export * from './3.00x1.00';
+export * from './TemplatePlayground';

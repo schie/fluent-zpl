@@ -10,6 +10,7 @@ import {
   Label2874x0669,
   Label300x100,
   Label300x55,
+  TemplatePlayground,
 } from './components';
 
 interface ModalContents {
@@ -59,6 +60,7 @@ function App() {
         <Label267x100 onDetailClick={onLabelDetailClick} />
         <Label2874x0669 onDetailClick={onLabelDetailClick} />
       </div>
+      <TemplatePlayground onDetailClick={onLabelDetailClick} />
       <dialog id="my_modal_3" className="modal">
         <div className="modal-box">
           <form method="dialog">
