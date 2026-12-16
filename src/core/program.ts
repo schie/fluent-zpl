@@ -15,6 +15,7 @@ import { Label } from './label.js';
 import { tokenizeZPL } from './parse.js';
 import { buildPrinterConfigTokens, wrapPrinterConfigTokensInFormat } from './printer-config.js';
 import { buildRFIDReadTokens, buildRFIDWriteTokens } from './rfid.js';
+import { hasVariables } from './variable.js';
 
 export interface ProgramOptions {
   dpi?: DPI;
@@ -70,9 +71,22 @@ export class ZPLProgram {
     return this.append(buildRFIDReadTokens(opts));
   }
 
-  /** Serialize the accumulated token stream */
+  /**
+   * Serialize the accumulated token stream.
+   *
+   * @remarks
+   * Template variables are only rendered inside labels: `.label()` renders a label's variables
+   * with their samples. A `variable()` passed to a program-level command (`rfid`, `raw`,
+   * `comment`, …) throws here rather than emitting its internal marker.
+   */
   toZPL(): string {
-    return emit(this.tokens);
+    const zpl = emit(this.tokens);
+    if (hasVariables(zpl)) {
+      throw new Error(
+        'Variables are only supported inside labels; render them with label.toZPL(data) before adding to a ZPLProgram.',
+      );
+    }
+    return zpl;
   }
 
   private append(newTokens: Token[]): ZPLProgram {
