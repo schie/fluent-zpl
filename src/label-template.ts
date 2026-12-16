@@ -4,6 +4,8 @@
 import type { DPI } from './_types.js';
 import { Units } from './_types.js';
 import { Label } from './core/label.js';
+import type { Slot } from './core/template.js';
+import { compilePieces, pickSentinel, renderPieces, sentinel } from './core/template.js';
 
 /**
  * Tagged template literal for parsing ZPL strings into Label instances.
@@ -13,7 +15,10 @@ import { Label } from './core/label.js';
  * and get back a fluent Label instance that you can continue to chain methods on.
  *
  * Template literals can include interpolated values using ${} syntax, which will be
- * inserted into the ZPL string before parsing.
+ * inserted into the ZPL string before parsing. Values inside `^FD`/`^FV` field data that contain
+ * `^` or `~` are hex-escaped (adding `^FH`) so they print literally instead of being run as
+ * commands. Fields that already declare `^FH` and values outside field data are inserted verbatim.
+ * For stored templates rendered from data, see {@link ZPLTemplate}.
  *
  * @note Whitespace (including indentation) is preserved exactly as written. Align your template
  * strings to column 0 if you do not want leading spaces emitted with your ZPL.
@@ -60,12 +65,18 @@ export function label(
 
   // Construct the ZPL string by interleaving raw string chunks and interpolated values.
   // We do not trim or reformat the template—whitespace is preserved exactly as provided.
+  // Values landing in ^FD/^FV field data are escaped (via ^FH) only if they contain ^ or ~;
+  // everything else is inserted verbatim.
   const templateParts = strings.raw;
-  let zplString = templateParts[0];
-
+  const slots: Slot[] = values.map((_v, i) => ({ key: String(i), raw: false }));
+  const c = pickSentinel(templateParts.join(''));
+  let src = templateParts[0];
   for (let i = 0; i < values.length; i++) {
-    zplString += String(values[i]) + templateParts[i + 1];
+    src += sentinel(c, i) + templateParts[i + 1];
   }
+  const zplString = renderPieces(compilePieces(src, slots, c, true), ({ key }) =>
+    String(values[Number(key)]),
+  );
 
   // Parse the ZPL string into a Label instance
   const dpi: DPI = options.dpi ?? (203 as DPI);
