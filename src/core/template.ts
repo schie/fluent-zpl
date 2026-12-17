@@ -4,8 +4,17 @@
 import type { DPI, Token } from '../_types.js';
 import { Units } from '../_types.js';
 import { emit } from './emit.js';
+import { escapeField } from './field-escape.js';
 import { Label } from './label.js';
 import { tokenizeZPL } from './parse.js';
+import type {
+  ZPLCommandConstraint,
+  ZPLDiagnostic,
+  ZPLDiagnosticSpan,
+  ZPLValidationPolicy,
+  ZPLValidationResult,
+} from './validation.js';
+import { analyzeZPLTemplate, checkCommandConstraint, validateZPLTemplate } from './validation.js';
 
 /** Options for {@link ZPLTemplate.compile}. */
 export interface TemplateOptions {
@@ -92,6 +101,29 @@ export interface TemplateCheck {
   invalid: Array<{ name: string; reason: string }>;
 }
 
+/** Non-throwing result returned by {@link ZPLTemplate.tryCompile}. */
+export type ZPLTryCompileResult<TData = TemplateData> =
+  | {
+      ok: true;
+      template: ZPLTemplate<TData>;
+      diagnostics: readonly ZPLDiagnostic[];
+    }
+  | {
+      ok: false;
+      diagnostics: readonly ZPLDiagnostic[];
+    };
+
+/** Error thrown by {@link ZPLTemplate.compile}; diagnostics are also available structurally. */
+export class ZPLCompileError extends Error {
+  readonly diagnostics: readonly ZPLDiagnostic[];
+
+  constructor(diagnostics: readonly ZPLDiagnostic[]) {
+    super(diagnostics[0]?.message ?? 'ZPL template compilation failed.');
+    this.name = 'ZPLCompileError';
+    this.diagnostics = Object.freeze([...diagnostics]);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Internal compiled representation (shared with the `label` tagged template)
 // ---------------------------------------------------------------------------
@@ -103,6 +135,24 @@ export interface Slot {
 }
 
 type Part = string | Slot;
+
+/**
+ * A compile failure tied to the placeholder slot that caused it, so callers can point at the
+ * source. The message is the same one `compile()` has always thrown.
+ */
+export class TemplateCompileIssue extends Error {
+  readonly code: string;
+  readonly slot: Slot;
+  readonly command: string | undefined;
+
+  constructor(message: string, code: string, slot: Slot, command?: string) {
+    super(message);
+    this.name = 'TemplateCompileIssue';
+    this.code = code;
+    this.slot = slot;
+    this.command = command;
+  }
+}
 
 /**
  * A compiled piece of output.
@@ -172,6 +222,7 @@ const assertDefaultPrefixes = (tokens: Token[]): void => {
     if (t.k !== 'Cmd') continue;
     const name = t.name.toUpperCase();
     if (name === 'CC' || name === 'CT') {
+      // ZPLTemplate reports this from validation, with a source span; Label rendering throws here.
       throw new Error(
         `${t.mark}${t.name} changes a ZPL prefix character, so placeholder values cannot be escaped safely. Remove it, or use only {{{raw}}} placeholders.`,
       );
@@ -214,14 +265,22 @@ export function compilePieces(src: string, slots: Slot[], c: string, loose = fal
     }
     const parts = splitParts(body, slots, c).map((p) => (loose ? asRaw(p) : p));
     // The ^FH indicator is needed at compile time to escape field values, so it must be literal.
-    if (!loose && t.k === 'Cmd' && head === '^FH' && parts.some((p) => typeof p !== 'string')) {
-      throw new Error('Placeholders are not supported in ^FH parameters.');
+    const fhSlot = t.k === 'Cmd' && head === '^FH' && parts.find((p) => typeof p !== 'string');
+    if (!loose && fhSlot) {
+      throw new TemplateCompileIssue(
+        'Placeholders are not supported in ^FH parameters.',
+        'ZPL_VARIABLE_CONTEXT',
+        fhSlot,
+        '^FH',
+      );
     }
     if (t.k !== 'Cmd') {
       const bad = parts.find((p): p is Slot => typeof p !== 'string' && !p.raw);
       if (bad) {
-        throw new Error(
+        throw new TemplateCompileIssue(
           `Placeholder {{${bad.key}}} is outside a ZPL field or command; use {{{${bad.key}}}} to insert raw ZPL.`,
+          'ZPL_VARIABLE_CONTEXT',
+          bad,
         );
       }
     }
@@ -231,23 +290,23 @@ export function compilePieces(src: string, slots: Slot[], c: string, loose = fal
 
 const asRaw = (p: Part): Part => (typeof p === 'string' ? p : { key: p.key, raw: true });
 
-/** Hex-escape `^`, `~`, and the indicator character for use inside an `^FH` field. */
-const hexEscape = (s: string, indicator: string): string => {
-  let out = '';
-  for (const ch of s) {
-    out +=
-      ch === '^' || ch === '~' || ch === indicator
-        ? indicator + ch.charCodeAt(0).toString(16).toUpperCase().padStart(2, '0')
-        : ch;
-  }
-  return out;
-};
+const partKind = (p: Part): 'literal' | 'raw' | 'escaped' =>
+  typeof p === 'string' ? 'literal' : p.raw ? 'raw' : 'escaped';
+
+/** Why a value cannot be rendered when the policy rejects the bare ^FH that escaping adds. */
+const FIELD_HEX_REASON =
+  'contains ^ or ~, which needs an added ^FH, but the validation policy does not allow a bare ^FH';
 
 /**
  * Render compiled pieces. `lookup` returns the string for a slot, or `undefined` to render empty
- * (used for missing values in non-strict mode).
+ * (used for missing values in non-strict mode). With `allowFieldHex` false, a value that needs an
+ * added `^FH` throws instead.
  */
-export function renderPieces(pieces: Piece[], lookup: (slot: Slot) => string | undefined): string {
+export function renderPieces(
+  pieces: Piece[],
+  lookup: (slot: Slot) => string | undefined,
+  allowFieldHex = true,
+): string {
   let out = '';
   for (const piece of pieces) {
     const values = piece.parts.map((p) => (typeof p === 'string' ? p : (lookup(p) ?? '')));
@@ -264,31 +323,18 @@ export function renderPieces(pieces: Piece[], lookup: (slot: Slot) => string | u
       continue;
     }
 
-    const isEscaped = (p: Part): boolean => typeof p !== 'string' && !p.raw;
-    if (piece.fh !== null) {
-      const fh = piece.fh;
-      out +=
-        piece.head +
-        values.map((v, i) => (isEscaped(piece.parts[i]) ? hexEscape(v, fh) : v)).join('');
-      continue;
+    const { texts, addsFieldHex } = escapeField(
+      piece.parts.map((p, i) => ({ text: values[i], kind: partKind(p) })),
+      piece.fh,
+    );
+    if (addsFieldHex && !allowFieldHex) {
+      const index = piece.parts.findIndex(
+        (p, i) => partKind(p) === 'escaped' && /[\^~]/.test(values[i]),
+      );
+      throw new Error(`Value for {{${(piece.parts[index] as Slot).key}}} ${FIELD_HEX_REASON}.`);
     }
-
-    const needsHex = piece.parts.some((p, i) => isEscaped(p) && /[\^~]/.test(values[i]));
-    if (!needsHex) {
-      out += piece.head + values.join('');
-      continue;
-    }
-    // Add ^FH so escaped values print literally; literal underscores must be escaped too.
-    out +=
-      '^FH' +
-      piece.head +
-      values
-        .map((v, i) => {
-          const p = piece.parts[i];
-          if (typeof p === 'string') return v.split('_').join('_5F');
-          return p.raw ? v : hexEscape(v, '_');
-        })
-        .join('');
+    // ^FH makes escaped values print literally.
+    out += (addsFieldHex ? '^FH' : '') + piece.head + texts.join('');
   }
   return out;
 }
@@ -301,11 +347,47 @@ export function renderPieces(pieces: Piece[], lookup: (slot: Slot) => string | u
 const PLACEHOLDER =
   /\{\{\{[ \t\n\r\f\v]*([\w$]+)[ \t\n\r\f\v]*\}\}\}|\{\{[ \t\n\r\f\v]*([\w$]+)[ \t\n\r\f\v]*\}\}/g;
 
+/**
+ * Turn a compile failure into a diagnostic. `slotSpans[i]` is the source span of `slots[i]`.
+ * Anything other than a {@link TemplateCompileIssue} is unexpected and spans the whole source.
+ */
+const diagnosticFromCompileError = (
+  source: string,
+  error: unknown,
+  slots: readonly Slot[],
+  slotSpans: readonly ZPLDiagnosticSpan[],
+): ZPLDiagnostic => {
+  // Compilation only throws Error instances.
+  const { message } = error as Error;
+  if (!(error instanceof TemplateCompileIssue)) {
+    return {
+      code: 'ZPL_COMPILE_ERROR',
+      severity: 'error',
+      message,
+      span: { start: 0, end: source.length },
+    };
+  }
+  return {
+    code: error.code,
+    severity: 'error',
+    message,
+    span: slotSpans[slots.indexOf(error.slot)],
+    command: error.command,
+    variable: error.slot.key,
+  };
+};
+
 /** Look up a variable using own properties only (no prototype keys like `constructor`). */
 export const getValue = (data: unknown, name: string): unknown =>
   data !== null && typeof data === 'object' && Object.prototype.hasOwnProperty.call(data, name)
     ? (data as Record<string, unknown>)[name]
     : undefined;
+
+/** Text for a variable whose value is known to be renderable; missing values render empty. */
+const slotText = (values: ReadonlyMap<string, unknown>, key: string): string => {
+  const value = values.get(key);
+  return value === undefined || value === null ? '' : stringifyValue(key, value);
+};
 
 /** Convert a render value to text; only primitives are allowed. */
 export const stringifyValue = (key: string, value: unknown): string => {
@@ -349,9 +431,23 @@ export class ZPLTemplate<TData = TemplateData> {
   readonly fields: readonly string[];
   private readonly pieces: Piece[];
   private readonly opts: Required<TemplateOptions>;
+  private readonly source: string;
+  /** Policy checks that depend on placeholder values. */
+  private readonly checks: {
+    constraints: readonly ZPLCommandConstraint[];
+    fieldHexAllowed: boolean;
+  };
 
-  private constructor(pieces: Piece[], fields: string[], opts: Required<TemplateOptions>) {
+  private constructor(
+    source: string,
+    pieces: Piece[],
+    fields: string[],
+    opts: Required<TemplateOptions>,
+    checks: ZPLTemplate['checks'],
+  ) {
+    this.source = source;
     this.pieces = pieces;
+    this.checks = checks;
     this.fields = Object.freeze(fields);
     this.opts = opts;
     Object.freeze(this);
@@ -377,25 +473,81 @@ export class ZPLTemplate<TData = TemplateData> {
     source: S,
     options: TemplateOptions = {},
   ): ZPLTemplate<TemplateDataFor<S>> {
+    const result = ZPLTemplate.tryCompile(source, undefined, options);
+    if (!result.ok) throw new ZPLCompileError(result.diagnostics);
+    return result.template;
+  }
+
+  /**
+   * Compile untrusted input without throwing for expected template or validation failures.
+   * When supplied, `policy` is applied before a template instance is created.
+   *
+   * @remarks
+   * With `commands.validateArguments`, a command that contains a placeholder cannot be fully
+   * checked until its values are known. The returned template checks those commands, including
+   * their `validate` callbacks, with the values substituted: `render()` throws and `check()`
+   * reports the variables as invalid. Field values are checked as printed, after escaping, and a
+   * value that needs an added `^FH` fails when the policy rejects a bare `^FH`.
+   */
+  static tryCompile<S extends string>(
+    source: S,
+    policy: ZPLValidationPolicy | undefined,
+    options: TemplateOptions & { strict: false },
+  ): ZPLTryCompileResult<Partial<TemplateDataFor<S>>>;
+  static tryCompile<S extends string>(
+    source: S,
+    policy?: ZPLValidationPolicy,
+    options?: TemplateOptions,
+  ): ZPLTryCompileResult<TemplateDataFor<S>>;
+  static tryCompile<S extends string>(
+    source: S,
+    policy?: ZPLValidationPolicy,
+    options: TemplateOptions = {},
+  ): ZPLTryCompileResult<TemplateDataFor<S>> {
+    const analysis = analyzeZPLTemplate(source, policy);
+    if (!analysis.ok) return { ok: false, diagnostics: analysis.diagnostics };
+
+    // Validation has already rejected malformed placeholders, so every `{{` here is a slot.
     const slots: Slot[] = [];
-    const c = pickSentinel(source);
-    const src = source.replace(PLACEHOLDER, (_m, rawKey?: string, key?: string) => {
-      slots.push(rawKey ? { key: rawKey, raw: true } : { key: key as string, raw: false });
-      return sentinel(c, slots.length - 1);
-    });
-
-    const stray = src.indexOf('{{');
-    if (stray !== -1) {
-      throw new Error(`Malformed placeholder near "${src.slice(stray, stray + 20)}"`);
+    const slotSpans: ZPLDiagnosticSpan[] = [];
+    try {
+      const c = pickSentinel(source);
+      const src = source.replace(
+        PLACEHOLDER,
+        (match: string, rawKey: string | undefined, key: string | undefined, offset: number) => {
+          slots.push(rawKey ? { key: rawKey, raw: true } : { key: key as string, raw: false });
+          slotSpans.push({ start: offset, end: offset + match.length });
+          return sentinel(c, slots.length - 1);
+        },
+      );
+      const pieces = compilePieces(src, slots, c);
+      const fields = [...new Set(slots.map((s) => s.key))];
+      const template = new ZPLTemplate<TemplateDataFor<S>>(
+        source,
+        pieces,
+        fields,
+        {
+          dpi: options.dpi ?? (203 as DPI),
+          units: options.units ?? Units.Dot,
+          strict: options.strict ?? true,
+        },
+        { constraints: analysis.constraints, fieldHexAllowed: analysis.fieldHexAllowed },
+      );
+      return { ok: true, template, diagnostics: analysis.diagnostics };
+    } catch (error) {
+      return {
+        ok: false,
+        diagnostics: [
+          ...analysis.diagnostics,
+          diagnosticFromCompileError(source, error, slots, slotSpans),
+        ],
+      };
     }
+  }
 
-    const pieces = compilePieces(src, slots, c);
-    const fields = [...new Set(slots.map((s) => s.key))];
-    return new ZPLTemplate<TemplateDataFor<S>>(pieces, fields, {
-      dpi: options.dpi ?? (203 as DPI),
-      units: options.units ?? Units.Dot,
-      strict: options.strict ?? true,
-    });
+  /** Validate the original template source against a reusable consumer policy. */
+  validate(policy: ZPLValidationPolicy): ZPLValidationResult {
+    return validateZPLTemplate(this.source, policy);
   }
 
   /**
@@ -417,16 +569,35 @@ export class ZPLTemplate<TData = TemplateData> {
     }) as ZPLTemplate<TData>;
   }
 
+  /**
+   * Read every variable once, so rendering and policy checks see the same values even when `data`
+   * has getters.
+   */
+  private snapshot(data: unknown): Map<string, unknown> {
+    return new Map(this.fields.map((key) => [key, getValue(data, key)]));
+  }
+
   /** Render the template to a ZPL string. */
   render(data: TData): string {
-    return renderPieces(this.pieces, ({ key }) => {
-      const value = getValue(data, key);
-      if (value === undefined || value === null) {
-        if (this.opts.strict) throw new Error(`Missing value for {{${key}}}`);
-        return undefined;
-      }
-      return stringifyValue(key, value);
-    });
+    const values = this.snapshot(data);
+    const zpl = renderPieces(
+      this.pieces,
+      ({ key }) => {
+        const value = values.get(key);
+        if (value === undefined || value === null) {
+          if (this.opts.strict) throw new Error(`Missing value for {{${key}}}`);
+          return undefined;
+        }
+        return stringifyValue(key, value);
+      },
+      this.checks.fieldHexAllowed,
+    );
+    // renderPieces has rejected missing (strict) and non-primitive values, so lookups succeed.
+    for (const constraint of this.checks.constraints) {
+      const [failure] = checkCommandConstraint(constraint, (key) => slotText(values, key));
+      if (failure) throw new Error(failure.message);
+    }
+    return zpl;
   }
 
   /**
@@ -434,12 +605,13 @@ export class ZPLTemplate<TData = TemplateData> {
    * Accepts any value, so it can screen untyped input (API payloads, form state).
    */
   check(data: unknown): TemplateCheck {
+    const values = this.snapshot(data);
     const missing = new Set<string>();
     const invalid = new Map<string, string>();
     for (const piece of this.pieces) {
       for (const p of piece.parts) {
         if (typeof p === 'string') continue;
-        const value = getValue(data, p.key);
+        const value = values.get(p.key);
         if (value === undefined || value === null) {
           if (this.opts.strict) missing.add(p.key);
           continue;
@@ -453,7 +625,23 @@ export class ZPLTemplate<TData = TemplateData> {
         }
         if (piece.k === 'cmd' && !p.raw && text !== '' && !isNumeric(text)) {
           invalid.set(p.key, `must be numeric in ${piece.head} parameters; got "${text}"`);
+        } else if (
+          piece.k === 'field' &&
+          piece.fh === null &&
+          !p.raw &&
+          !this.checks.fieldHexAllowed &&
+          /[\^~]/.test(text)
+        ) {
+          invalid.set(p.key, FIELD_HEX_REASON);
         }
+      }
+    }
+    for (const constraint of this.checks.constraints) {
+      const keys = constraint.parts.flatMap((part) => (typeof part === 'string' ? [] : [part.key]));
+      // Report each variable once: a missing or unrenderable value is the problem to fix first.
+      if (keys.some((key) => missing.has(key) || invalid.has(key))) continue;
+      for (const failure of checkCommandConstraint(constraint, (key) => slotText(values, key))) {
+        for (const key of failure.keys) if (!invalid.has(key)) invalid.set(key, failure.message);
       }
     }
     return {

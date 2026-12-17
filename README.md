@@ -600,6 +600,44 @@ tpl.check({ x: 'ten' });
 // { ok: false, missing: ['orderId'], invalid: [{ name: 'x', reason: 'must be numeric in ^FO parameters; got "ten"' }] }
 ```
 
+Use `tryCompile` and a validation policy when the template source itself is untrusted. Diagnostics use zero-based, end-exclusive UTF-16 source spans, and successful validation exposes the parsed commands for further inspection:
+
+```typescript
+import { ZPLTemplate, type ZPLValidationPolicy } from '@schie/fluent-zpl';
+
+const policy: ZPLValidationPolicy = {
+  commands: {
+    allowed: ['^XA', '^FO', '^FD', '^FS', '^XZ'],
+    validateArguments: true,
+  },
+  variables: {
+    raw: 'forbid',
+    commandArguments: 'forbid',
+  },
+  labels: { min: 1, max: 1 },
+};
+
+const result = ZPLTemplate.tryCompile(source, policy);
+if (!result.ok) {
+  return result.diagnostics;
+}
+
+const validation = result.template.validate(policy);
+validation.commands; // parsed commands, arguments and source spans
+```
+
+`commands.rules` can extend or override built-in argument schemas and add consumer-specific callbacks. Commands that change ZPL parsing characters (`^CC`, `^CT`, and `^CD`, including their `~` forms) are always rejected because subsequent input cannot be validated safely. `compile()` uses the same non-throwing pipeline internally and throws `ZPLCompileError`, whose `diagnostics` property contains the structured failures.
+
+Validation reads the template the way a printer does:
+
+- Every `^` or `~` starts a command, including inside `^FD` data, so commands hidden in a field are checked against the policy like any other. A `^FD` or `^FV` must be followed directly by `^FS`.
+- CR and LF are ignored inside command names, as printers ignore them, so `^C` + line break + `T` is read as `^CT`. Compilation reads names exactly as written, so under a policy a command name must be upper case without line breaks (`ZPL_AMBIGUOUS_COMMAND_NAME`).
+- `^FD`, `^FV` and `^FX` data is a single argument; commas in it do not split it.
+- `{{{raw}}}` values are inserted unescaped and can carry any command, so they are forbidden by default once `commands.allowed` is set. With `variables.raw: 'allow'`, `variables.commandArguments: 'forbid'` still keeps them out of command arguments.
+- With `commands.validateArguments`, a command that contains a placeholder is checked again when the values are known. Templates from `tryCompile(source, policy)` apply the argument counts, argument rules and `validate` callback to the command with values substituted, so `render()` throws and `check()` reports the variables as invalid. Each value is read once per call, and field values are checked after escaping, so what is checked is what is printed. A command with a raw placeholder is checked only then, since raw values can add arguments. Templates from `compile()` have no policy and skip these checks.
+- Rendering adds a bare `^FH` to a field when an escaped value contains `^` or `~`. If the policy rejects a bare `^FH`, through `commands.allowed` or a `^FH` rule, such values fail in `render()` and `check()` instead.
+- A placeholder directly after a one-letter command name is rejected, because its value would become part of the name (`^B{{n}}` renders as `^B3`). The `^A` font selector (`^A{{font}}`) is allowed, but under a policy its values are checked at render time and must not turn `^A` into the separate `^A@` command. `^A@` and `~A` commands are read by their full two-character names.
+
 For templates saved by an editor, generate the data type in a build script:
 
 ```typescript
@@ -899,8 +937,10 @@ const zpl = label.toZPL();
 
 - **`ZPLTemplate`** - Compile-once ZPL templates with `{{variables}}`
   - `ZPLTemplate.compile(source, opts?)` - Compile a template (`dpi`, `units`, `strict`)
+  - `ZPLTemplate.tryCompile(source, policy?, opts?)` - Validate and compile without throwing
   - `ZPLTemplate.fromJSON(json, opts?)` - Compile a document from `Label.toJSON()`
   - `.fields` - Placeholder names in order of appearance
+  - `.validate(policy)` - Validate source structure and expose parsed commands
   - `.check(data)` - Validate data without rendering (`{ ok, missing, invalid }`)
   - `.render(data)` - Render to a ZPL string
   - `.toLabel(data)` - Render and parse into a `Label`
