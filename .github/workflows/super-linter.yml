@@ -48,9 +48,6 @@ jobs:
           VALIDATE_GITHUB_ACTIONS: true
 
           # Configuration files
-          TYPESCRIPT_PRETTIER_CONFIG_FILE: .prettierrc.json
-          JSON_PRETTIER_CONFIG_FILE: .prettierrc.json
-          YAML_PRETTIER_CONFIG_FILE: .prettierrc.json
           MARKDOWN_CONFIG_FILE: .markdown-lint.yml
 
           # Exclude patterns
