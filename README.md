@@ -956,6 +956,29 @@ pnpm run build
 pnpm run lint
 ```
 
+### Releasing
+
+Release Please opens a release PR from conventional commits. Merging it tags the
+release, and `.github/workflows/release.yml` publishes to npm through
+[trusted publishing](https://docs.npmjs.com/trusted-publishers/) (OIDC, no
+stored token) from the `npm` GitHub environment, which only `main` can use.
+
+If the publish job fails for a reason outside the repository (a transient
+error, or npm/GitHub settings you have since corrected), use **Re-run failed
+jobs** on that run. A re-run reuses the original workflow file and release tag,
+so a fix committed to the repository needs a new release instead.
+
+Publishing needs two one-time settings:
+
+- **GitHub:** an environment named `npm` whose deployment branch rule allows
+  `main` only.
+- **npm:** a trusted publisher on the package for GitHub Actions with repository
+  `schie/fluent-zpl`, workflow `release.yml`, environment `npm`, and
+  `npm publish` allowed. A new trusted publisher must publish once within two
+  days or it has to be recreated. After the first trusted publish, set the
+  package's **Publishing access** to require two-factor authentication and
+  disallow tokens, and revoke any old publish tokens.
+
 ## 📄 License
 
 MIT License - see [LICENSE](LICENSE) file for details.
