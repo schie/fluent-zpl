@@ -77,6 +77,14 @@ describe('Label with variables', () => {
     expect(tpl.toLabel({ v: 'x' }).cfg).toEqual({ dpi: 300, units: Units.Millimeter });
   });
 
+  test('throws when a prefix-changing command would defeat escaping', () => {
+    const changed = Label.parse('^XA^CT!^XZ').text({
+      at: { x: 0, y: 0 },
+      text: variable('v', 'x'),
+    });
+    expect(() => changed.toZPL()).toThrow('^CT changes a ZPL prefix character');
+  });
+
   test('throws when a variable has no sample and no data', () => {
     const noSample = base().text({ at: { x: 0, y: 0 }, text: variable('v') });
     expect(() => noSample.toZPL()).toThrow('Missing value for {{v}}');

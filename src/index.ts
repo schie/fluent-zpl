@@ -16,7 +16,7 @@ export { dot, inch, mm, toDots } from './_unit-helpers.js';
 export { label } from './label-template.js';
 
 // Variable templates for stored ZPL
-export { ZPLTemplate } from './core/template.js';
+export { ZPLCompileError, ZPLTemplate } from './core/template.js';
 export type {
   DataForFields,
   LabelTemplateJSON,
@@ -26,7 +26,19 @@ export type {
   TemplateOptions,
   TemplateFields,
   TemplateValue,
+  ZPLTryCompileResult,
 } from './core/template.js';
+export { ZPL_COMMAND_RULES, validateZPLTemplate } from './core/validation.js';
+export type {
+  ZPLArgumentRule,
+  ZPLCommandIssue,
+  ZPLCommandRule,
+  ZPLDiagnostic,
+  ZPLDiagnosticSpan,
+  ZPLParsedCommand,
+  ZPLValidationPolicy,
+  ZPLValidationResult,
+} from './core/validation.js';
 export { generateDataType } from './core/template-codegen.js';
 export { variable } from './core/variable.js';
 export type { VariableSample } from './core/variable.js';
