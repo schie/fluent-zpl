@@ -216,17 +216,17 @@ const findFieldHex = (tokens: Token[], idx: number): string | null => {
 /**
  * Escaping assumes the default `^` and `~` prefixes. `^CC`/`~CC` and `^CT`/`~CT` change them, so
  * a value could carry a live command (e.g. `!JA` after `^CT!`); reject them when values are escaped.
+ *
+ * Scans the source rather than tokens: printers ignore CR/LF even inside a command name
+ * (`^C\nT` is `^CT`), and start a command at every `^` or `~`, even inside `^FD` data.
  */
-const assertDefaultPrefixes = (tokens: Token[]): void => {
-  for (const t of tokens) {
-    if (t.k !== 'Cmd') continue;
-    const name = t.name.toUpperCase();
-    if (name === 'CC' || name === 'CT') {
-      // ZPLTemplate reports this from validation, with a source span; Label rendering throws here.
-      throw new Error(
-        `${t.mark}${t.name} changes a ZPL prefix character, so placeholder values cannot be escaped safely. Remove it, or use only {{{raw}}} placeholders.`,
-      );
-    }
+const assertDefaultPrefixes = (src: string): void => {
+  const found = src.replace(/[\r\n]/g, '').match(/[\^~][Cc][CcTt]/);
+  if (found) {
+    // ZPLTemplate reports this from validation, with a source span; Label rendering throws here.
+    throw new Error(
+      `${found[0]} changes a ZPL prefix character, so placeholder values cannot be escaped safely. Remove it, or use only {{{raw}}} placeholders.`,
+    );
   }
 };
 
@@ -239,7 +239,7 @@ const assertDefaultPrefixes = (tokens: Token[]): void => {
  */
 export function compilePieces(src: string, slots: Slot[], c: string, loose = false): Piece[] {
   const tokens = tokenizeZPL(src);
-  if (!loose && slots.some((s) => !s.raw)) assertDefaultPrefixes(tokens);
+  if (!loose && slots.some((s) => !s.raw)) assertDefaultPrefixes(src);
   return tokens.map((t, idx): Piece => {
     const isField = t.k === 'FD' || (t.k === 'Cmd' && t.mark === '^' && t.name === 'FV');
     if (isField) {
