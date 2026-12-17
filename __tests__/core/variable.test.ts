@@ -85,6 +85,18 @@ describe('Label with variables', () => {
     expect(() => changed.toZPL()).toThrow('^CT changes a ZPL prefix character');
   });
 
+  test.each([
+    ['split by a line break', '^C\r\nT!', '^CT'],
+    ['split after the prefix', '~\nct!', '~ct'],
+    ['hidden in field data', '^FD^CC!^FS', '^CC'],
+  ])('throws for a prefix-changing command %s', (_, zpl, name) => {
+    const changed = Label.parse(`^XA${zpl}^XZ`).text({
+      at: { x: 0, y: 0 },
+      text: variable('v', 'x'),
+    });
+    expect(() => changed.toZPL()).toThrow(`${name} changes a ZPL prefix character`);
+  });
+
   test('throws when a variable has no sample and no data', () => {
     const noSample = base().text({ at: { x: 0, y: 0 }, text: variable('v') });
     expect(() => noSample.toZPL()).toThrow('Missing value for {{v}}');
