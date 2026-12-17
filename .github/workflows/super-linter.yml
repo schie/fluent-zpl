@@ -43,12 +43,9 @@ jobs:
           # Enable core validations for TypeScript project
           VALIDATE_TYPESCRIPT_PRETTIER: true
           VALIDATE_JSON: true
-          VALIDATE_MARKDOWN: true
+          VALIDATE_MARKDOWN_PRETTIER: true
           VALIDATE_YAML: true
           VALIDATE_GITHUB_ACTIONS: true
-
-          # Configuration files
-          MARKDOWN_CONFIG_FILE: .markdown-lint.yml
 
           # Exclude patterns
           FILTER_REGEX_EXCLUDE: .*/(node_modules|dist|coverage|\.git|__fixtures__)/.*
