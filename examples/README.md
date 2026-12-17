@@ -23,12 +23,12 @@ You can also run the scripts directly inside `examples/` with `npm install && np
 
 ### Available Scripts
 
-| Command | Description |
-| ------- | ----------- |
-| `npm run dev` | Start the Vite dev server with hot reloading |
-| `npm run build` | Type-check (`tsc -b`) and produce a production bundle |
-| `npm run preview` | Serve the production build locally |
-| `npm run lint` | Run the example app’s ESLint config |
+| Command           | Description                                           |
+| ----------------- | ----------------------------------------------------- |
+| `npm run dev`     | Start the Vite dev server with hot reloading          |
+| `npm run build`   | Type-check (`tsc -b`) and produce a production bundle |
+| `npm run preview` | Serve the production build locally                    |
+| `npm run lint`    | Run the example app’s ESLint config                   |
 
 ## Project Tour
 
