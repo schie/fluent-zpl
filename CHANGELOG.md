@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.1](https://github.com/schie/fluent-zpl/compare/v2.1.0...v2.1.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **label:** catch prefix-changing commands split by line breaks ([f0b6407](https://github.com/schie/fluent-zpl/commit/f0b6407e5a7a8dcb71a58268a42fd8657f1ca844))
+
 ## [2.1.0](https://github.com/schie/fluent-zpl/compare/v2.0.0...v2.1.0) (2026-12-18)
 
 
