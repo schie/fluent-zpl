@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.0](https://github.com/schie/fluent-zpl/compare/v2.0.0...v2.1.0) (2026-12-18)
+
+
+### Features
+
+* **template:** validate untrusted templates against a policy ([c9d7d70](https://github.com/schie/fluent-zpl/commit/c9d7d70274becaa37c011430a97046c9e278d712))
+
 ## [2.0.0](https://github.com/schie/fluent-zpl/compare/v1.0.0...v2.0.0) (2026-12-16)
 
 
