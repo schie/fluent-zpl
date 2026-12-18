@@ -1,6 +1,6 @@
 {
   "name": "@schie/fluent-zpl",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "A fluent interface for building ZPL (Zebra Programming Language) commands in TypeScript.",
   "repository": {
     "type": "git",
